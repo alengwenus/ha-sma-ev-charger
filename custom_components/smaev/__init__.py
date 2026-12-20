@@ -22,6 +22,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription, async_generate_entity_id
+from homeassistant.helpers.typing import Undefined
 
 from .const import (
     DOMAIN,
@@ -213,13 +214,16 @@ def generate_smaev_entity_id(
 ) -> str:
     """Generate a common formatted entity_id for SMA EV Charger entities."""
     device_info = config_entry.runtime_data.device_info
+    identifiers = device_info.identifiers
     return async_generate_entity_id(
         entity_id_format,
         "_".join(
             [
                 *(
                     elem
-                    for identifier in device_info.get("identifiers", [])
+                    for identifier in (
+                        identifiers if identifiers is not Undefined else set()
+                    )
                     for elem in identifier
                 ),
                 entity_description.key,

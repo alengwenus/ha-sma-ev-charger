@@ -1,6 +1,6 @@
 """Service calls for SMA EV Charger."""
 
-import voluptuous as vol
+import probatio
 from homeassistant.const import CONF_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
@@ -9,9 +9,9 @@ from pysmaev.const import SmaEvChargerParameters
 from .const import DOMAIN, SERVICE_RESTART
 from .coordinator import async_get_coordinator_by_device_id
 
-SERVICE_BASE_SCHEMA = vol.Schema(
+SERVICE_BASE_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_DEVICE_ID): cv.string,
+        probatio.Required(CONF_DEVICE_ID): cv.string,
     }
 )
 
