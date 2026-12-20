@@ -39,9 +39,9 @@
     "features": {
         "ghcr.io/devcontainers-extra/features/apt-packages:1": {
             "packages": [
+                "cmake",
                 "ffmpeg",
-                "libturbojpeg0",
-                "libpcap-dev"
+                "libffi-dev"
             ]
         }
     },
