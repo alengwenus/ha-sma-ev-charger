@@ -13,7 +13,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.smaev import generate_smaev_entity_id
 from custom_components.smaev.const import DEFAULT_SCAN_INTERVAL, SMAEV_MEASUREMENT
