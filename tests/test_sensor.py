@@ -1,8 +1,10 @@
 """Test for the SMA EV Charger sensor platform."""
 
 import logging
+from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.const import (
@@ -187,3 +189,78 @@ async def test_optional_channel_logging(
             if entity.entity_description.key == "grid_frequency"
         )
         assert not frequency.entity_description.entity_registry_enabled_default
+
+
+@pytest.mark.parametrize(
+    ("available_channels", "expected_value"),
+    [
+        (
+            {"Parameter.Nameplate.MacId": "00:15:BB:12:34:56"},
+            "00:15:BB:12:34:56",
+        ),
+        (
+            {"Parameter.Nameplate.MacId[0]": "00:15:BB:65:43:21"},
+            "00:15:BB:65:43:21",
+        ),
+        (
+            {
+                "Parameter.Nameplate.MacId": "00:15:BB:12:34:56",
+                "Parameter.Nameplate.MacId[0]": "00:15:BB:65:43:21",
+            },
+            "00:15:BB:12:34:56",
+        ),
+    ],
+)
+async def test_mac_address_channel_alias(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entry,
+    evcharger,
+    caplog: pytest.LogCaptureFixture,
+    available_channels,
+    expected_value,
+) -> None:
+    """Read the MAC address from the available channel without changing its ID."""
+    parameters = deepcopy(await evcharger.request_parameters())
+    values = parameters[0]["values"]
+    original = next(
+        parameter
+        for parameter in values
+        if parameter["channelId"] == "Parameter.Nameplate.MacId"
+    )
+    values.remove(original)
+    values.extend(
+        {**original, "channelId": channel, "value": value}
+        for channel, value in available_channels.items()
+    )
+
+    description = next(
+        description
+        for description in SENSOR_DESCRIPTIONS
+        if description.key == "mac_address"
+    )
+    entity_id = generate_smaev_entity_id(
+        hass, entry, ENTITY_ID_FORMAT, description, suffix=False
+    )
+    caplog.clear()
+    with patch.object(
+        type(evcharger), "request_parameters", AsyncMock(return_value=parameters)
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1)
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_value
+    entity = entity_registry.async_get(entity_id)
+    assert entity
+    assert entity.unique_id == f"{entry.unique_id}-mac_address"
+    assert not any(
+        record.levelno >= logging.WARNING
+        and "Parameter.Nameplate.MacId" in record.getMessage()
+        for record in caplog.records
+    )
