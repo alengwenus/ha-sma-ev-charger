@@ -48,6 +48,7 @@ class SmaEvChargerSensorEntityDescription(SensorEntityDescription):
     type: str = ""
     channel: str = ""
     channel_optional: bool = False
+    channel_optional_models: tuple[str, ...] = ()
     value_mapping: dict[int | str, str] = field(default_factory=dict)
 
 
@@ -67,6 +68,7 @@ SENSOR_DESCRIPTIONS: tuple[SmaEvChargerSensorEntityDescription, ...] = (
         translation_key="position_of_rotary_switch",
         type=SMAEV_MEASUREMENT,
         channel="Measurement.Chrg.ModSw",
+        channel_optional_models=("EVC22-3AC-20",),
         value_mapping={
             SmaEvChargerMeasurements.SMART_CHARGING: "smart_charging",
             SmaEvChargerMeasurements.BOOST_CHARGING: "boost_charging",
@@ -222,7 +224,10 @@ async def async_setup_entry(
             entities.append(
                 SmaEvChargerSensor(hass, config_entry, device_info, entity_description)
             )
-        elif entity_description.channel_optional:
+        elif (
+            entity_description.channel_optional
+            or device_info.model in entity_description.channel_optional_models
+        ):
             _LOGGER.debug(
                 "Optional channel '%s' is not available for this device/account; skipping sensor.",
                 entity_description.channel,
