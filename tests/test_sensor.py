@@ -192,22 +192,59 @@ async def test_optional_channel_logging(
 
 
 @pytest.mark.parametrize(
-    ("available_channels", "expected_value"),
+    ("available_channels", "expected_value", "expected_warning"),
     [
         (
-            {"Parameter.Nameplate.MacId": "00:15:BB:12:34:56"},
+            {"Parameter.Nameplate.MacId": {"value": "00:15:BB:12:34:56"}},
             "00:15:BB:12:34:56",
+            False,
         ),
         (
-            {"Parameter.Nameplate.MacId[0]": "00:15:BB:65:43:21"},
+            {"Parameter.Nameplate.MacId[]": {"values": ["00:15:BB:65:43:21"]}},
             "00:15:BB:65:43:21",
+            False,
         ),
         (
             {
-                "Parameter.Nameplate.MacId": "00:15:BB:12:34:56",
-                "Parameter.Nameplate.MacId[0]": "00:15:BB:65:43:21",
+                "Parameter.Nameplate.MacId[]": {
+                    "values": ["00:15:BB:65:43:21", "00:15:BB:65:43:22"]
+                }
+            },
+            "00:15:BB:65:43:21",
+            False,
+        ),
+        (
+            {
+                "Parameter.Nameplate.MacId": {"value": "00:15:BB:12:34:56"},
+                "Parameter.Nameplate.MacId[]": {"values": ["00:15:BB:65:43:21"]},
             },
             "00:15:BB:12:34:56",
+            False,
+        ),
+        (
+            {"Parameter.Nameplate.MacId[]": {"values": []}},
+            STATE_UNKNOWN,
+            True,
+        ),
+        (
+            {"Parameter.Nameplate.MacId[]": {}},
+            STATE_UNKNOWN,
+            True,
+        ),
+        (
+            {"Parameter.Nameplate.MacId[]": {"values": "invalid"}},
+            STATE_UNKNOWN,
+            True,
+        ),
+        (
+            {"Parameter.Nameplate.MacId[]": {"values": [None]}},
+            STATE_UNKNOWN,
+            True,
+        ),
+        (
+            {"Parameter.Nameplate.MacId[]": {"values": [""]}},
+            STATE_UNKNOWN,
+            True,
         ),
     ],
 )
@@ -219,6 +256,7 @@ async def test_mac_address_channel_alias(
     caplog: pytest.LogCaptureFixture,
     available_channels,
     expected_value,
+    expected_warning,
 ) -> None:
     """Read the MAC address from the available channel without changing its ID."""
     parameters = deepcopy(await evcharger.request_parameters())
@@ -229,9 +267,14 @@ async def test_mac_address_channel_alias(
         if parameter["channelId"] == "Parameter.Nameplate.MacId"
     )
     values.remove(original)
+    metadata = {
+        k: v
+        for k, v in original.items()
+        if k not in ("channelId", "value", "values")
+    }
     values.extend(
-        {**original, "channelId": channel, "value": value}
-        for channel, value in available_channels.items()
+        {**metadata, "channelId": channel, **payload}
+        for channel, payload in available_channels.items()
     )
 
     description = next(
@@ -259,8 +302,12 @@ async def test_mac_address_channel_alias(
     entity = entity_registry.async_get(entity_id)
     assert entity
     assert entity.unique_id == f"{entry.unique_id}-mac_address"
-    assert not any(
-        record.levelno >= logging.WARNING
-        and "Parameter.Nameplate.MacId" in record.getMessage()
+    records = [
+        record
         for record in caplog.records
-    )
+        if record.levelno >= logging.WARNING
+        and "Parameter.Nameplate.MacId" in record.getMessage()
+    ]
+    assert len(records) == int(expected_warning)
+    if expected_warning:
+        assert "Missing or invalid first array value" in records[0].getMessage()
