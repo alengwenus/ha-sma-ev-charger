@@ -1,6 +1,7 @@
 """Test for the SMA EV Charger sensor platform."""
 
 import logging
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -16,7 +17,7 @@ from homeassistant.util.dt import utcnow
 from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.smaev import generate_smaev_entity_id
-from custom_components.smaev.const import DEFAULT_SCAN_INTERVAL, SMAEV_MEASUREMENT
+from custom_components.smaev.const import DEFAULT_SCAN_INTERVAL
 from custom_components.smaev.sensor import (
     ENTITY_ID_FORMAT,
     SENSOR_DESCRIPTIONS,
@@ -90,15 +91,47 @@ async def test_unload_config_entry(hass: HomeAssistant, entry, evcharger) -> Non
 
 
 @pytest.mark.parametrize(
-    ("missing_channel", "missing_key", "expected_level"),
+    ("model", "missing_channel", "missing_key", "expected_level"),
     [
-        ("Measurement.GridMs.Hz", "grid_frequency", logging.DEBUG),
+        ("EVC22-3AC-10", "Measurement.GridMs.Hz", "grid_frequency", logging.DEBUG),
         (
+            "EVC22-3AC-10",
             "Measurement.Metering.GridMs.TotWIn.ChaSta",
             "charging_station_power",
             logging.WARNING,
         ),
-        (None, None, None),
+        (
+            "EVC22-3AC-20",
+            "Measurement.Chrg.ModSw",
+            "position_of_rotary_switch",
+            logging.DEBUG,
+        ),
+        (
+            "EVC22-3AC-10",
+            "Measurement.Chrg.ModSw",
+            "position_of_rotary_switch",
+            logging.WARNING,
+        ),
+        (
+            "unknown",
+            "Measurement.Chrg.ModSw",
+            "position_of_rotary_switch",
+            logging.WARNING,
+        ),
+        (
+            "EVC22-3AC-20",
+            "Measurement.Metering.GridMs.TotWIn.ChaSta",
+            "charging_station_power",
+            logging.WARNING,
+        ),
+        (
+            "EVC22-3AC-20",
+            "Parameter.Nameplate.MacId",
+            "mac_address",
+            logging.WARNING,
+        ),
+        ("EVC22-3AC-10", None, None, None),
+        ("EVC22-3AC-20", None, None, None),
     ],
 )
 async def test_optional_channel_logging(
@@ -106,13 +139,22 @@ async def test_optional_channel_logging(
     entry,
     evcharger,
     caplog: pytest.LogCaptureFixture,
+    model,
     missing_channel,
     missing_key,
     expected_level,
 ) -> None:
-    """Only an explicitly optional missing channel is logged at DEBUG."""
+    """Only globally or model-specifically optional channels log at DEBUG."""
+    entry.runtime_data.device_info = replace(
+        entry.runtime_data.device_info, model=model
+    )
     if missing_channel is not None:
-        entry.runtime_data.channels[SMAEV_MEASUREMENT].remove(missing_channel)
+        description = next(
+            description
+            for description in SENSOR_DESCRIPTIONS
+            if description.channel == missing_channel
+        )
+        entry.runtime_data.channels[description.type].remove(missing_channel)
 
     caplog.clear()
     entities = []
