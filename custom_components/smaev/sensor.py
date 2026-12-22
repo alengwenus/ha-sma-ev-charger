@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import (
@@ -47,6 +47,7 @@ class SmaEvChargerSensorEntityDescription(SensorEntityDescription):
 
     type: str = ""
     channel: str = ""
+    channel_aliases: tuple[str, ...] = ()
     channel_optional: bool = False
     channel_optional_models: tuple[str, ...] = ()
     value_mapping: dict[int | str, str] = field(default_factory=dict)
@@ -191,6 +192,7 @@ SENSOR_DESCRIPTIONS: tuple[SmaEvChargerSensorEntityDescription, ...] = (
         translation_key="mac_address",
         type=SMAEV_PARAMETER,
         channel="Parameter.Nameplate.MacId",
+        channel_aliases=("Parameter.Nameplate.MacId[0]",),
         entity_registry_enabled_default=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -220,9 +222,26 @@ async def async_setup_entry(
     entities: list[SmaEvChargerSensor] = []
 
     for entity_description in SENSOR_DESCRIPTIONS:
-        if entity_description.channel in channels[entity_description.type]:
+        available_channels = channels[entity_description.type]
+        channel = next(
+            (
+                candidate
+                for candidate in (
+                    entity_description.channel,
+                    *entity_description.channel_aliases,
+                )
+                if candidate in available_channels
+            ),
+            None,
+        )
+        if channel is not None:
+            description = (
+                replace(entity_description, channel=channel)
+                if channel != entity_description.channel
+                else entity_description
+            )
             entities.append(
-                SmaEvChargerSensor(hass, config_entry, device_info, entity_description)
+                SmaEvChargerSensor(hass, config_entry, device_info, description)
             )
         elif (
             entity_description.channel_optional
