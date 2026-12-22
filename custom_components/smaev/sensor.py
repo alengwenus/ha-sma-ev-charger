@@ -192,7 +192,7 @@ SENSOR_DESCRIPTIONS: tuple[SmaEvChargerSensorEntityDescription, ...] = (
         translation_key="mac_address",
         type=SMAEV_PARAMETER,
         channel="Parameter.Nameplate.MacId",
-        channel_aliases=("Parameter.Nameplate.MacId[0]",),
+        channel_aliases=("Parameter.Nameplate.MacId[]",),
         entity_registry_enabled_default=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -285,6 +285,7 @@ class SmaEvChargerSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = device_info
         self._attr_unique_id = f"{config_entry.unique_id}-{self.entity_description.key}"
         self._unknown_value_reported: int | str | None = None
+        self._invalid_array_value_reported = False
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -301,9 +302,29 @@ class SmaEvChargerSensor(CoordinatorEntity, SensorEntity):
                 self.coordinator.data[SMAEV_PARAMETER],
                 self.entity_description.channel,
             )
-            value = str(parameters_channel[SMAEV_VALUE])
+            if self.entity_description.channel.endswith("[]"):
+                # Array channels expose a list in "values", not a scalar "value".
+                # The first element is the primary LAN MAC address.
+                values = parameters_channel.get("values")
+                if (
+                    isinstance(values, list)
+                    and values
+                    and isinstance(values[0], str)
+                    and values[0]
+                ):
+                    value = values[0]
+                    self._invalid_array_value_reported = False
+                elif not self._invalid_array_value_reported:
+                    _LOGGER.warning(
+                        "Missing or invalid first array value for channel '%s'.",
+                        self.entity_description.channel,
+                    )
+                    self._invalid_array_value_reported = True
+            else:
+                value = str(parameters_channel[SMAEV_VALUE])
 
-        value = self.entity_description.value_mapping.get(value) or value
+        if value is not None:
+            value = self.entity_description.value_mapping.get(value) or value
 
         if (
             self.entity_description.device_class == SensorDeviceClass.ENUM
