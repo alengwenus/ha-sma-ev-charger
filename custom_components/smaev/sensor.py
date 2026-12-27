@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import (
@@ -47,7 +47,9 @@ class SmaEvChargerSensorEntityDescription(SensorEntityDescription):
 
     type: str = ""
     channel: str = ""
+    channel_aliases: tuple[str, ...] = ()
     channel_optional: bool = False
+    channel_optional_models: tuple[str, ...] = ()
     value_mapping: dict[int | str, str] = field(default_factory=dict)
 
 
@@ -67,6 +69,7 @@ SENSOR_DESCRIPTIONS: tuple[SmaEvChargerSensorEntityDescription, ...] = (
         translation_key="position_of_rotary_switch",
         type=SMAEV_MEASUREMENT,
         channel="Measurement.Chrg.ModSw",
+        channel_optional_models=("EVC22-3AC-20",),
         value_mapping={
             SmaEvChargerMeasurements.SMART_CHARGING: "smart_charging",
             SmaEvChargerMeasurements.BOOST_CHARGING: "boost_charging",
@@ -189,6 +192,7 @@ SENSOR_DESCRIPTIONS: tuple[SmaEvChargerSensorEntityDescription, ...] = (
         translation_key="mac_address",
         type=SMAEV_PARAMETER,
         channel="Parameter.Nameplate.MacId",
+        channel_aliases=("Parameter.Nameplate.MacId[]",),
         entity_registry_enabled_default=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -218,11 +222,31 @@ async def async_setup_entry(
     entities: list[SmaEvChargerSensor] = []
 
     for entity_description in SENSOR_DESCRIPTIONS:
-        if entity_description.channel in channels[entity_description.type]:
-            entities.append(
-                SmaEvChargerSensor(hass, config_entry, device_info, entity_description)
+        available_channels = channels[entity_description.type]
+        channel = next(
+            (
+                candidate
+                for candidate in (
+                    entity_description.channel,
+                    *entity_description.channel_aliases,
+                )
+                if candidate in available_channels
+            ),
+            None,
+        )
+        if channel is not None:
+            description = (
+                replace(entity_description, channel=channel)
+                if channel != entity_description.channel
+                else entity_description
             )
-        elif entity_description.channel_optional:
+            entities.append(
+                SmaEvChargerSensor(hass, config_entry, device_info, description)
+            )
+        elif (
+            entity_description.channel_optional
+            or device_info.model in entity_description.channel_optional_models
+        ):
             _LOGGER.debug(
                 "Optional channel '%s' is not available for this device/account; skipping sensor.",
                 entity_description.channel,
@@ -261,6 +285,7 @@ class SmaEvChargerSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = device_info
         self._attr_unique_id = f"{config_entry.unique_id}-{self.entity_description.key}"
         self._unknown_value_reported: int | str | None = None
+        self._invalid_array_value_reported = False
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -277,9 +302,29 @@ class SmaEvChargerSensor(CoordinatorEntity, SensorEntity):
                 self.coordinator.data[SMAEV_PARAMETER],
                 self.entity_description.channel,
             )
-            value = str(parameters_channel[SMAEV_VALUE])
+            if self.entity_description.channel.endswith("[]"):
+                # Array channels expose a list in "values", not a scalar "value".
+                # The first element is the primary LAN MAC address.
+                values = parameters_channel.get("values")
+                if (
+                    isinstance(values, list)
+                    and values
+                    and isinstance(values[0], str)
+                    and values[0]
+                ):
+                    value = values[0]
+                    self._invalid_array_value_reported = False
+                elif not self._invalid_array_value_reported:
+                    _LOGGER.warning(
+                        "Missing or invalid first array value for channel '%s'.",
+                        self.entity_description.channel,
+                    )
+                    self._invalid_array_value_reported = True
+            else:
+                value = str(parameters_channel[SMAEV_VALUE])
 
-        value = self.entity_description.value_mapping.get(value) or value
+        if value is not None:
+            value = self.entity_description.value_mapping.get(value) or value
 
         if (
             self.entity_description.device_class == SensorDeviceClass.ENUM
